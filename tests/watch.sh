@@ -71,7 +71,15 @@ case "$OUT" in
     *"FOREGROUND_RUN_ONCE"*) ;;
     *) fail "expected foreground run output, got: $OUT" ;;
 esac
-echo "PASS non-watch start"
+case "$OUT" in
+    *"building src/main.sl -> bin/app"*"dev"*) ;;
+    *) fail "expected foreground build progress header, got: $OUT" ;;
+esac
+case "$OUT" in
+    *"[zokor] built bin/app ("*" in "*) ;;
+    *) fail "expected foreground build summary with size and duration, got: $OUT" ;;
+esac
+echo "PASS non-watch start (with build progress)"
 
 # 2. Watch mode test
 cat <<'EOF' > src/main.sl

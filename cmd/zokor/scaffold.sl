@@ -28,7 +28,7 @@ fn default_git() -> str {
 }
 
 fn default_tag() -> str {
-    return "v0.3.1";
+    return "v0.3.3";
 }
 
 fn subst(s: str, v: Vars) -> str {

@@ -59,13 +59,14 @@ fn build_env(release: bool) -> [str] {
 // Build number `build`: its process is reported as soon as it is spawned, so
 // the supervisor can kill it if files change under it, and every result
 // carries the number, so a cancelled build's result is recognised and dropped.
-fn execute_build_task(entry: str, staging_path: str, env: [str], build: int, ch: chan[SupervisorEvent]) {
+fn execute_build_task(entry: str, staging_path: str, env: [str], build: int, ch: chan[SupervisorEvent], prog: BuildProgress) {
     let p = parent_of(staging_path);
     if len(p) > 0 {
         let _md = make_dirs(p);
     }
     let res = proc.spawn([compiler_cmd(), entry, "-o", staging_path], env, "", proc.SPAWN_GROUP | proc.SPAWN_NULL_STDIN);
     guard let bpid = res else let e = err_of(res) {
+        let _el = stop_build_progress(prog);
         io.eprintln("zokor: failed to spawn compiler: " + e);
         chan_send(ch, SupervisorEvent {
             kind: SupervisorEventKind.BuildFailed,
@@ -86,6 +87,7 @@ fn execute_build_task(entry: str, staging_path: str, env: [str], build: int, ch:
         pid: bpid
     });
     let wr = proc.wait(bpid, until_never());
+    let _el = stop_build_progress(prog);
     let code = wr ?? 1;
     if code == 0 {
         chan_send(ch, SupervisorEvent {
@@ -210,25 +212,30 @@ fn log_info(msg: str) {
     io.flush();
 }
 
-fn run_foreground(entry: str, bin_path: str, passthrough: [str]) {
+fn run_foreground(entry: str, bin_path: str, passthrough: [str], release: bool) {
     let p = parent_of(bin_path);
     if len(p) > 0 {
         let _md = make_dirs(p);
     }
-    log_info("[zokor] building " + entry + " -> " + bin_path + "...");
-    let env: [str] = [];
-    let bres = proc.spawn([compiler_cmd(), entry, "-o", bin_path], env, "", proc.SPAWN_GROUP | proc.SPAWN_NULL_STDIN);
+    let benv = build_env(release);
+    let prog = start_build_progress(entry, bin_path, release);
+    let bres = proc.spawn([compiler_cmd(), entry, "-o", bin_path], benv, "", proc.SPAWN_GROUP | proc.SPAWN_NULL_STDIN);
     guard let bpid = bres else let e = err_of(bres) {
+        let _el = stop_build_progress(prog);
         io.eprintln("zokor: failed to spawn compiler: " + e);
         exit(1);
     }
     let bwait = proc.wait(bpid, until_never());
+    let elapsed = stop_build_progress(prog);
     let bcode = bwait ?? 1;
     if bcode != 0 {
-        io.eprintln("zokor: build failed");
+        io.eprintln("zokor: build failed after " + format_elapsed(elapsed));
         exit(bcode);
     }
+    log_info(build_summary(bin_path, elapsed));
+    log_info("[zokor] starting " + bin_path + "...");
 
+    let env: [str] = [];
     let cmd: [str] = [bin_path];
     for a in passthrough {
         push(cmd, a);
@@ -277,7 +284,11 @@ fn run_watch(entry: str, bin_path: str, staging_path: str, debounce_ms: int, pas
     // Initial build
     log_info("[zokor] initial build...");
     let first = trigger_build(sup, "");
-    spawn execute_build_task(entry, staging_path, benv, first.build, ev_ch);
+    let build_started_ns = time.mono() as int;
+    let active_prog: opt[BuildProgress] = some(start_build_progress(entry, "", release));
+    if let prog = active_prog {
+        spawn execute_build_task(entry, staging_path, benv, first.build, ev_ch, prog);
+    }
 
     while true {
         select {
@@ -286,6 +297,24 @@ fn run_watch(entry: str, bin_path: str, staging_path: str, debounce_ms: int, pas
                     break;
                 }
                 let act = supervisor_step(sup, ev);
+                if act.kind == ActionKind.CancelBuild || act.kind == ActionKind.CleanAndExit {
+                    if let prog = active_prog {
+                        let _el = stop_build_progress(prog);
+                        active_prog = none;
+                    }
+                } else if ev.kind == SupervisorEventKind.BuildSucceeded &&
+                          (act.kind == ActionKind.StopChild || act.kind == ActionKind.StartChild) {
+                    if let prog = active_prog {
+                        let _el = stop_build_progress(prog);
+                        active_prog = none;
+                    }
+                    log_info(build_summary(staging_path, (time.mono() as int) - build_started_ns));
+                } else if ev.kind == SupervisorEventKind.BuildFailed && len(act.log_msg) > 0 {
+                    if let prog = active_prog {
+                        let _el = stop_build_progress(prog);
+                        active_prog = none;
+                    }
+                }
                 if len(act.log_msg) > 0 {
                     log_info(act.log_msg);
                 }
@@ -293,7 +322,10 @@ fn run_watch(entry: str, bin_path: str, staging_path: str, debounce_ms: int, pas
                 if act.kind == ActionKind.StartDebounceTimer {
                     spawn debounce_timer_task(debounce_ms, ev_ch);
                 } else if act.kind == ActionKind.TriggerBuild {
-                    spawn execute_build_task(entry, staging_path, benv, act.build, ev_ch);
+                    build_started_ns = time.mono() as int;
+                    let prog = start_build_progress(entry, "", release);
+                    active_prog = some(prog);
+                    spawn execute_build_task(entry, staging_path, benv, act.build, ev_ch, prog);
                 } else if act.kind == ActionKind.CancelBuild {
                     // SIGKILL, not a graceful stop: its output is discarded,
                     // and it must be gone before the next build writes the
@@ -416,7 +448,7 @@ fn start_cmd(args: [str]) {
     if watch_mode {
         run_watch(entry, bin_path, staging_path, debounce_ms, passthrough, verbose, release);
     } else {
-        run_foreground(entry, bin_path, passthrough);
+        run_foreground(entry, bin_path, passthrough, release);
     }
 }
 
