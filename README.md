@@ -7,9 +7,8 @@ migrations.
 
 ## Install
 
-You need [slang](https://github.com/dolphlabs/slang/releases) 0.2.4 or
-later, git and make. With slang 0.2.5 or later, `zokor watch` uses slang's
-development builds, which rebuild several times faster.
+You need [slang](https://github.com/dolphlabs/slang/releases) 0.3.3 or
+later, git and make.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dolphlabs/zokor_cli/main/install.sh | sh
