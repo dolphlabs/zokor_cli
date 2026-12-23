@@ -6,16 +6,14 @@ fn test_settings_keep_the_configured_port() {
     let cfg = zokor.config_from_values(values);
     let settings = settings_from(cfg);
     assert(settings.port == 9090);
-    let checked = zokor.check(cfg);
-    guard let _ok = checked else let e = err_of(checked) { panic(e); }
+    guard let _ok = zokor.check(cfg) else |e| { panic(e); }
 }
 
 fn test_missing_port_is_reported_by_config_check() {
     let values: map[str]str = {};
     let cfg = zokor.config_from_values(values);
     let _settings = settings_from(cfg);
-    let checked = zokor.check(cfg);
-    guard let _ok = checked else let e = err_of(checked) {
+    guard let _ok = zokor.check(cfg) else |e| {
         assert(strings_has(e, "PORT"), e);
         return;
     }
