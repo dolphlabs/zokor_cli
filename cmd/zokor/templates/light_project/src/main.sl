@@ -4,8 +4,7 @@ import "platform/config" as config;
 
 let cfg = zokor.load_config();
 let settings = config.settings_from(cfg);
-let checked = zokor.check(cfg);
-guard let _ok = checked else let e = err_of(checked) {
+guard let _ok = zokor.check(cfg) else |e| {
     println(e);
     exit(2);
 }
